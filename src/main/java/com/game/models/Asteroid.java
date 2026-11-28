@@ -4,6 +4,8 @@ import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.image.Image;
 
 public class Asteroid {
+    private static final double COLLISION_RADIUS_RATIO = 0.372;
+
     private final double x;
     private double y;
     private final double speed;
@@ -29,10 +31,17 @@ public class Asteroid {
     }
 
     public boolean collidesWith(Rocket rocket) {
-        return rocket.getX() < x + size &&
-               rocket.getX() + rocket.getWidth() > x &&
-               rocket.getY() < y + size &&
-               rocket.getY() + rocket.getHeight() > y;
+        double centerX = x + size / 2.0;
+        double centerY = y + size / 2.0;
+        double rocketX = rocket.getCollisionX();
+        double rocketY = rocket.getCollisionY();
+        double closestX = Math.max(rocketX, Math.min(centerX, rocketX + rocket.getCollisionWidth()));
+        double closestY = Math.max(rocketY, Math.min(centerY, rocketY + rocket.getCollisionHeight()));
+        double deltaX = centerX - closestX;
+        double deltaY = centerY - closestY;
+        double radius = size * COLLISION_RADIUS_RATIO;
+
+        return deltaX * deltaX + deltaY * deltaY <= radius * radius;
     }
 
     public double getY() { return y; }

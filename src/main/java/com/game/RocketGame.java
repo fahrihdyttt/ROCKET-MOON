@@ -15,40 +15,54 @@ public class RocketGame extends Application {
     private static final int WIDTH = 600;
     private static final int HEIGHT = 800;
 
+    /** (non-Javadoc)
+     * @see javafx.application.Application#start(javafx.stage.Stage)
+     */
     @Override
     public void start(Stage primaryStage) {
         Canvas canvas = new Canvas(WIDTH, HEIGHT);
         GraphicsContext gc = canvas.getGraphicsContext2D();
 
-        Image rocketImg = loadImage("/assets/rocket.png");
+        Image rocketImg = loadImage("/assets/rocket.jpg");
         Image asteroidImg = loadImage("/assets/asteroid.png");
-        Image moonImg = loadImage("/assets/moon.png");
         Image spaceBgImg = loadImage("/assets/space_bg.jpg");
-        Image flagImg = loadImage("/assets/flag.png");
 
-        Rocket rocket = new Rocket(WIDTH / 2.0 - 30, HEIGHT - 120, 60, 90, WIDTH, rocketImg);
-        GameLoop gameLoop = new GameLoop(gc, WIDTH, HEIGHT, rocket, asteroidImg, moonImg, spaceBgImg, flagImg);
+        Rocket rocket = new Rocket(WIDTH / 2.0 - 30, HEIGHT - 120, 100, 150, WIDTH, rocketImg);
+        GameLoop gameLoop = new GameLoop(gc, WIDTH, HEIGHT, rocket, asteroidImg, spaceBgImg);
 
         StackPane root = new StackPane(canvas);
         Scene scene = new Scene(root, WIDTH, HEIGHT);
 
         scene.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.A) gameLoop.setMoveLeft(true);
-            if (e.getCode() == KeyCode.RIGHT || e.getCode() == KeyCode.D) gameLoop.setMoveRight(true);
+            if (e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.A) {
+                gameLoop.setMoveLeft(true);
+            }
+            if (e.getCode() == KeyCode.RIGHT || e.getCode() == KeyCode.D) {
+                gameLoop.setMoveRight(true);
+            }
 
             if (e.getCode() == KeyCode.ENTER) {
                 gameLoop.startGame();
             }
             if (e.getCode() == KeyCode.R) {
-                if (gameLoop.getState() == GameState.GAME_OVER || gameLoop.getState() == GameState.VICTORY) {
+                if (gameLoop.getState() == GameState.GAME_OVER) {
                     gameLoop.restartGame();
                 }
             }
+            if (e.getCode() == KeyCode.ESCAPE) {
+                gameLoop.closeLeaderboard();
+            }
         });
 
+        scene.setOnMouseClicked(e -> gameLoop.handleClick(e.getX(), e.getY()));
+
         scene.setOnKeyReleased(e -> {
-            if (e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.A) gameLoop.setMoveLeft(false);
-            if (e.getCode() == KeyCode.RIGHT || e.getCode() == KeyCode.D) gameLoop.setMoveRight(false);
+            if (e.getCode() == KeyCode.LEFT || e.getCode() == KeyCode.A) {
+                gameLoop.setMoveLeft(false);
+            }
+            if (e.getCode() == KeyCode.RIGHT || e.getCode() == KeyCode.D) {
+                gameLoop.setMoveRight(false);
+            }
         });
 
         gameLoop.start();
@@ -60,10 +74,18 @@ public class RocketGame extends Application {
     }
 
     private Image loadImage(String path) {
-        try {
-            return new Image(getClass().getResourceAsStream(path));
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+
+        try (var input = getClass().getResourceAsStream(path)) {
+            if (input == null) {
+                System.err.println("Gagal memuat gambar: " + path + " (resource tidak ditemukan)");
+                return null;
+            }
+            return new Image(input);
         } catch (Exception e) {
-            System.err.println("Gagal memuat gambar: " + path);
+            System.err.println("Gagal memuat gambar: " + path + " -> " + e.getMessage());
             return null;
         }
     }
