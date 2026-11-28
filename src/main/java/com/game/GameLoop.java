@@ -36,9 +36,12 @@ public class GameLoop extends AnimationTimer {
     // Ukuran & posisi tombol / leaderboard (sesuaikan kalau desain gambarmu beda ukuran)
     private static final double BUTTON_WIDTH = 240;
     private static final double BUTTON_HEIGHT = 48;
-    private static final int LEADERBOARD_SIZE = 10;
-    private static final double LEADERBOARD_FIRST_ROW_Y = 215;
-    private static final double LEADERBOARD_ROW_HEIGHT = 40;
+    private static final int LEADERBOARD_SIZE = 7;               // jumlah baris = jumlah garis di leaderboard_bg.png
+    private static final double LEADERBOARD_FIRST_ROW_Y = 223;   // posisi teks (baseline) baris pertama
+    private static final double LEADERBOARD_ROW_HEIGHT = 63.7;   // jarak antar garis di gambar
+    private static final double LEADERBOARD_RANK_X = 112;        // kolom "#"
+    private static final double LEADERBOARD_NAME_X = 150;        // kolom username
+    private static final double LEADERBOARD_SCORE_RIGHT_X = 482; // kolom skor (rata kanan)
 
     private final GraphicsContext gc;
     private final double width;
@@ -300,18 +303,21 @@ public class GameLoop extends AnimationTimer {
         }
 
         gc.setEffect(textShadow);
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFill(Color.web("#F1FA8C"));
-        gc.setFont(titleFont);
-        gc.fillText("LEADERBOARD", width / 2.0, 120);
+        if (leaderboardBgImg == null || leaderboardBgImg.isError()) {
+            // Judul hanya digambar kalau tidak ada gambar background (gambar sudah punya judul sendiri)
+            gc.setTextAlign(TextAlignment.CENTER);
+            gc.setFill(Color.web("#F1FA8C"));
+            gc.setFont(titleFont);
+            gc.fillText("LEADERBOARD", width / 2.0, 120);
+        }
 
         gc.setFont(subtitleFont);
         gc.setFill(Color.web("#8BE9FD"));
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.fillText("#", 70, 175);
-        gc.fillText("USERNAME", 120, 175);
+        gc.fillText("#", LEADERBOARD_RANK_X, 175);
+        gc.fillText("USERNAME", LEADERBOARD_NAME_X, 175);
         gc.setTextAlign(TextAlignment.RIGHT);
-        gc.fillText("SKOR", width - 70, 175);
+        gc.fillText("SKOR", LEADERBOARD_SCORE_RIGHT_X, 175);
 
         List<ScoreEntry> rows = leaderboard;
         gc.setFont(hudFont);
@@ -322,10 +328,10 @@ public class GameLoop extends AnimationTimer {
             gc.setFill(isMe ? Color.web("#50FA7B") : Color.web("#F8F8F2"));
 
             gc.setTextAlign(TextAlignment.LEFT);
-            gc.fillText(String.valueOf(i + 1), 70, y);
-            gc.fillText(entry.username(), 120, y);
+            gc.fillText(String.valueOf(i + 1), LEADERBOARD_RANK_X, y);
+            gc.fillText(entry.username(), LEADERBOARD_NAME_X, y);
             gc.setTextAlign(TextAlignment.RIGHT);
-            gc.fillText(String.valueOf(entry.score()), width - 70, y);
+            gc.fillText(String.valueOf(entry.score()), LEADERBOARD_SCORE_RIGHT_X, y);
         }
 
         String status = leaderboardStatus;
