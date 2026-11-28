@@ -1,11 +1,17 @@
 package com.game;
 
+import com.game.db.ScoreRepository;
+import com.game.db.ScoreRepository.ScoreEntry;
 import com.game.fx.ExplosionManager;
 import com.game.models.Asteroid;
 import com.game.models.Rocket;
 import com.game.sound.SoundManager;
+import com.game.ui.ImageButton;
 import javafx.animation.AnimationTimer;
 import javafx.scene.canvas.GraphicsContext;
+import javafx.scene.control.TextInputDialog;
+import javafx.scene.effect.DropShadow;
+import javafx.scene.effect.Effect;
 import javafx.scene.image.Image;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
@@ -13,9 +19,26 @@ import javafx.scene.text.TextAlignment;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class GameLoop extends AnimationTimer {
+
+    // Tingkat kesulitan: naik pelan-pelan sampai skor DIFFICULTY_MAX_SCORE, lalu tetap di level tersulit.
+    private static final double DIFFICULTY_MAX_SCORE = 30000;
+    private static final double BASE_SPAWN_CHANCE = 5;        // % per frame di awal game
+    private static final double MAX_EXTRA_SPAWN_CHANCE = 10;  // tambahan % di kesulitan maksimum
+    private static final double MAX_EXTRA_SPEED = 6;          // tambahan kecepatan asteroid di kesulitan maksimum
+    private static final int LEVEL_STEP = 2000;               // hanya untuk tampilan "LEVEL"
+
+    // Ukuran & posisi tombol / leaderboard (sesuaikan kalau desain gambarmu beda ukuran)
+    private static final double BUTTON_WIDTH = 240;
+    private static final double BUTTON_HEIGHT = 48;
+    private static final int LEADERBOARD_SIZE = 10;
+    private static final double LEADERBOARD_FIRST_ROW_Y = 215;
+    private static final double LEADERBOARD_ROW_HEIGHT = 40;
 
     private final GraphicsContext gc;
     private final double width;
@@ -28,9 +51,31 @@ public class GameLoop extends AnimationTimer {
     private final SoundManager soundManager = new SoundManager();
 
     private final Image asteroidImg;
-    private final Image moonImg;
     private final Image spaceBgImg;
-    private final Image flagImg;
+    private final Image leaderboardBgImg;
+
+    private final ImageButton startButton;
+    private final ImageButton menuUsernameButton;
+    private final ImageButton menuLeaderboardButton;
+    private final ImageButton restartButton;
+    private final ImageButton overUsernameButton;
+    private final ImageButton overLeaderboardButton;
+    private final ImageButton overMenuButton;
+    private final ImageButton backButton;
+
+    private final ScoreRepository repository = new ScoreRepository();
+    // Semua akses database lewat satu thread supaya urutannya terjaga (simpan skor dulu, baru ambil leaderboard)
+    private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "db-worker");
+        t.setDaemon(true);
+        return t;
+    });
+    private volatile List<ScoreEntry> leaderboard = List.of();
+    private volatile String leaderboardStatus = "";
+    private volatile String saveStatus = "";
+    private volatile int personalBest = -1;
+    private String username = "";
+    private GameState previousState = GameState.MENU;
 
     // Variabel Custom Font Pixel
     private Font titleFont;
@@ -42,30 +87,45 @@ public class GameLoop extends AnimationTimer {
     private boolean moveRight = false;
     private int score = 0;
 
-    private double landingY;
-    private double landingTargetY;
-    private double landingSpeed;
+    private final Effect textShadow = new DropShadow();
 
     public GameLoop(GraphicsContext gc, double width, double height, Rocket rocket,
-                    Image asteroidImg, Image moonImg, Image spaceBgImg, Image flagImg) {
+                    Image asteroidImg, Image spaceBgImg) {
         this.gc = gc;
         this.width = width;
         this.height = height;
         this.rocket = rocket;
         this.asteroidImg = asteroidImg;
-        this.moonImg = moonImg;
         this.spaceBgImg = spaceBgImg;
-        this.flagImg = flagImg;
+
+        // Gambar tombol (opsional). Taruh file di src/main/resources/assets/, kalau belum ada tombol digambar otomatis.
+        double btnX = (width - BUTTON_WIDTH) / 2.0;
+        Image usernameBtnImg = ImageButton.loadImage("/assets/btn_username.png");
+        Image leaderboardBtnImg = ImageButton.loadImage("/assets/btn_leaderboard.png");
+        this.leaderboardBgImg = ImageButton.loadImage("/assets/leaderboard_bg.png");
+
+        this.startButton = new ImageButton("MULAI (ENTER)", btnX, 470, BUTTON_WIDTH, BUTTON_HEIGHT,
+                ImageButton.loadImage("/assets/btn_start.png"));
+        this.menuUsernameButton = new ImageButton("USERNAME", btnX, 533, BUTTON_WIDTH, BUTTON_HEIGHT, usernameBtnImg);
+        this.menuLeaderboardButton = new ImageButton("LEADERBOARD", btnX, 596, BUTTON_WIDTH, BUTTON_HEIGHT, leaderboardBtnImg);
+        this.restartButton = new ImageButton("RESTART (R)", btnX, 515, BUTTON_WIDTH, BUTTON_HEIGHT,
+                ImageButton.loadImage("/assets/btn_restart.png"));
+        this.overUsernameButton = new ImageButton("USERNAME", btnX, 578, BUTTON_WIDTH, BUTTON_HEIGHT, usernameBtnImg);
+        this.overLeaderboardButton = new ImageButton("LEADERBOARD", btnX, 641, BUTTON_WIDTH, BUTTON_HEIGHT, leaderboardBtnImg);
+        this.overMenuButton = new ImageButton("MENU", btnX, 704, BUTTON_WIDTH, BUTTON_HEIGHT,
+                ImageButton.loadImage("/assets/btn_menu.png"));
+        this.backButton = new ImageButton("KEMBALI (ESC)", btnX, 700, BUTTON_WIDTH, BUTTON_HEIGHT,
+                ImageButton.loadImage("/assets/btn_back.png"));
 
         loadCustomFonts();
     }
 
     private void loadCustomFonts() {
         try {
-            // Memuat font pixel dari folder resources/fonts/
-            titleFont = Font.loadFont(getClass().getResourceAsStream("/fonts/PressStart2P-Regular.ttf"), 22);
-            subtitleFont = Font.loadFont(getClass().getResourceAsStream("/fonts/PressStart2P-Regular.ttf"), 11);
-            hudFont = Font.loadFont(getClass().getResourceAsStream("/fonts/PressStart2P-Regular.ttf"), 14);
+            // Memuat font pixel dari folder resources/font/
+            titleFont = Font.loadFont(getClass().getResourceAsStream("/font/Silkscreen-Regular.ttf"), 22);
+            subtitleFont = Font.loadFont(getClass().getResourceAsStream("/font/Silkscreen-Regular.ttf"), 11);
+            hudFont = Font.loadFont(getClass().getResourceAsStream("/font/Silkscreen-Bold.ttf"), 14);
         } catch (Exception e) {
             System.err.println("Gagal memuat custom font, menggunakan font default.");
         }
@@ -80,8 +140,6 @@ public class GameLoop extends AnimationTimer {
     public void handle(long now) {
         if (state == GameState.PLAYING) {
             update();
-        } else if (state == GameState.LANDING) {
-            updateLandingAnimation();
         } else if (state == GameState.GAME_OVER) {
             explosionManager.update();
         }
@@ -95,16 +153,12 @@ public class GameLoop extends AnimationTimer {
         rocket.updateParticles(true);
         score += 5;
 
-        if (score >= 5000) {
-            initLandingAnimation();
-            soundManager.playVictory();
-            return;
-        }
+        double difficulty = Math.min(score / DIFFICULTY_MAX_SCORE, 1.0);
 
-        if (random.nextInt(100) < 5) {
+        if (random.nextDouble() * 100 < BASE_SPAWN_CHANCE + MAX_EXTRA_SPAWN_CHANCE * difficulty) {
             double size = 40 + random.nextInt(30);
             double xPos = random.nextInt((int) (width - size));
-            double speed = 3 + random.nextInt(4);
+            double speed = 3 + random.nextInt(4) + MAX_EXTRA_SPEED * difficulty;
             asteroids.add(new Asteroid(xPos, -size, speed, size, asteroidImg));
         }
 
@@ -121,6 +175,7 @@ public class GameLoop extends AnimationTimer {
 
                 soundManager.playExplosion();
                 state = GameState.GAME_OVER;
+                onGameOver();
                 break;
             }
 
@@ -128,34 +183,6 @@ public class GameLoop extends AnimationTimer {
                 asteroids.remove(i);
                 i--;
             }
-        }
-    }
-
-    private void initLandingAnimation() {
-        state = GameState.LANDING;
-        asteroids.clear();
-
-        double targetX = width / 2.0 - rocket.getWidth() / 2.0;
-        landingY = -rocket.getHeight();
-        landingTargetY = height - 260;
-        landingSpeed = 6.0;
-
-        rocket.setX(targetX);
-        rocket.setY(landingY);
-    }
-
-    private void updateLandingAnimation() {
-        double distanceLeft = landingTargetY - landingY;
-
-        if (distanceLeft > 0) {
-            landingSpeed = Math.max(0.5, distanceLeft * 0.03);
-            landingY += landingSpeed;
-            rocket.setY(landingY);
-            rocket.updateParticles(distanceLeft > 30);
-        } else {
-            rocket.setY(landingTargetY);
-            rocket.clearParticles();
-            state = GameState.VICTORY;
         }
     }
 
@@ -174,41 +201,43 @@ public class GameLoop extends AnimationTimer {
             case PLAYING:
                 renderGameplay();
                 break;
-            case LANDING:
-                renderLandingAnimation();
-                break;
             case GAME_OVER:
                 renderGameOverScreen();
                 break;
-            case VICTORY:
-                renderVictoryScreen();
+            case LEADERBOARD:
+                renderLeaderboardScreen();
                 break;
         }
     }
-
     private void renderMenuScreen() {
-        // Mengatur perataan teks agar otomatis tepat di tengah layar (CENTER)
         gc.setTextAlign(TextAlignment.CENTER);
+        gc.setEffect(textShadow);
 
-        // Judul 2 Baris agar proporsional & tidak keluar layar
-        gc.setFill(Color.GOLD);
+        // Judul Utama (Cyan Neon) - Dibagi 2 baris agar pas di layar
+        gc.setFill(Color.web("#ffffff"));
         gc.setFont(titleFont);
         gc.fillText("SPACE MISSION:", width / 2.0, height / 2.0 - 110);
         gc.fillText("MOON LANDING", width / 2.0, height / 2.0 - 75);
 
-        // Subjudul instruksi
-        gc.setFill(Color.WHITE);
+        // Subjudul (Putih Terang)
+        gc.setFill(Color.web("#F8F8F2"));
         gc.setFont(subtitleFont);
-        gc.fillText("Hindari asteroid & capai skor 5000", width / 2.0, height / 2.0 - 20);
-        gc.fillText("untuk mendarat di bulan!", width / 2.0, height / 2.0);
+        gc.fillText("Hindari asteroid selama mungkin!", width / 2.0, height / 2.0 - 20);
+        gc.fillText("Makin lama makin sulit.", width / 2.0, height / 2.0);
 
-        // Tombol Mulai
-        gc.setFill(Color.LIGHTGREEN);
-        gc.setFont(hudFont);
-        gc.fillText("Tekan ENTER untuk Mulai", width / 2.0, height / 2.0 + 70);
+        renderPilotLabel(height / 2.0 + 45);
 
-        // Kembalikan alignment ke LEFT untuk kebutuhan render lain
+        gc.setEffect(null);
+        startButton.render(gc, hudFont);
+        menuUsernameButton.render(gc, hudFont);
+        menuLeaderboardButton.render(gc, hudFont);
         gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    private void renderPilotLabel(double y) {
+        gc.setFill(Color.web("#F1FA8C"));
+        gc.setFont(subtitleFont);
+        gc.fillText("PILOT: " + (username.isEmpty() ? "-" : username), width / 2.0, y);
     }
 
     private void renderGameplay() {
@@ -218,49 +247,13 @@ public class GameLoop extends AnimationTimer {
         }
 
         gc.setTextAlign(TextAlignment.LEFT);
-        gc.setFill(Color.WHITE);
+        gc.setEffect(textShadow);
+        gc.setFill(Color.web("#ffffff"));
         gc.setFont(hudFont);
-        gc.fillText("SKOR: " + score + " / 5000", 20, 40);
-    }
-
-    private void renderLandingAnimation() {
-        if (moonImg != null && !moonImg.isError()) {
-            gc.drawImage(moonImg, 0, height - 250, width, 250);
-        }
-
-        rocket.render(gc);
-
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFill(Color.CYAN);
-        gc.setFont(hudFont);
-        gc.fillText("MENDARAT DI BULAN...", width / 2.0, 100);
-        gc.setTextAlign(TextAlignment.LEFT);
-    }
-
-    private void renderVictoryScreen() {
-        if (moonImg != null && !moonImg.isError()) {
-            gc.drawImage(moonImg, 0, height - 250, width, 250);
-        }
-
-        rocket.render(gc);
-
-        if (flagImg != null && !flagImg.isError()) {
-            gc.drawImage(flagImg, width / 2.0 + 40, height - 230, 50, 60);
-        }
-
-        gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFill(Color.GOLD);
-        gc.setFont(titleFont);
-        gc.fillText("MISI SUKSES!", width / 2.0, 120);
-
-        gc.setFill(Color.WHITE);
+        gc.fillText("SKOR: " + score, 20, 40);
         gc.setFont(subtitleFont);
-        gc.fillText("Pilot Berhasil Mendarat & Menancapkan Bendera!", width / 2.0, 160);
-
-        gc.setFill(Color.LIGHTGREEN);
-        gc.setFont(hudFont);
-        gc.fillText("Tekan 'R' untuk Main Lagi", width / 2.0, 210);
-        gc.setTextAlign(TextAlignment.LEFT);
+        gc.fillText("LEVEL: " + (score / LEVEL_STEP + 1), 20, 65);
+        gc.setEffect(null);
     }
 
     private void renderGameOverScreen() {
@@ -271,36 +264,205 @@ public class GameLoop extends AnimationTimer {
         explosionManager.render(gc);
 
         gc.setTextAlign(TextAlignment.CENTER);
-        gc.setFill(Color.RED);
+        gc.setEffect(textShadow);
+
+        gc.setFill(Color.web("#FF5555"));
         gc.setFont(titleFont);
         gc.fillText("GAME OVER", width / 2.0, height / 2.0 - 30);
 
-        gc.setFill(Color.WHITE);
+        gc.setFill(Color.web("#F8F8F2"));
         gc.setFont(hudFont);
         gc.fillText("Skor Akhir: " + score, width / 2.0, height / 2.0 + 15);
 
-        gc.setFill(Color.YELLOW);
+        gc.setFill(Color.web("#F1FA8C"));
         gc.setFont(subtitleFont);
-        gc.fillText("Tekan 'R' untuk Restart Misi", width / 2.0, height / 2.0 + 60);
+        if (personalBest >= 0) {
+            gc.fillText("Rekor kamu: " + personalBest, width / 2.0, height / 2.0 + 45);
+        }
+        gc.fillText(saveStatus, width / 2.0, height / 2.0 + 70);
+
+        renderPilotLabel(height / 2.0 + 100);
+
+        gc.setEffect(null);
+        restartButton.render(gc, hudFont);
+        overUsernameButton.render(gc, hudFont);
+        overLeaderboardButton.render(gc, hudFont);
+        overMenuButton.render(gc, hudFont);
         gc.setTextAlign(TextAlignment.LEFT);
     }
 
-    public void restartGame() {
-        score = 0;
-        asteroids.clear();
-        explosionManager.clear();
-        rocket.resetPosition(width / 2.0 - 30, height - 120);
-        state = GameState.PLAYING;
+    private void renderLeaderboardScreen() {
+        if (leaderboardBgImg != null && !leaderboardBgImg.isError()) {
+            gc.drawImage(leaderboardBgImg, 0, 0, width, height);
+        } else {
+            gc.setFill(Color.web("#000000", 0.6));
+            gc.fillRoundRect(30, 60, width - 60, height - 120, 20, 20);
+        }
+
+        gc.setEffect(textShadow);
+        gc.setTextAlign(TextAlignment.CENTER);
+        gc.setFill(Color.web("#F1FA8C"));
+        gc.setFont(titleFont);
+        gc.fillText("LEADERBOARD", width / 2.0, 120);
+
+        gc.setFont(subtitleFont);
+        gc.setFill(Color.web("#8BE9FD"));
+        gc.setTextAlign(TextAlignment.LEFT);
+        gc.fillText("#", 70, 175);
+        gc.fillText("USERNAME", 120, 175);
+        gc.setTextAlign(TextAlignment.RIGHT);
+        gc.fillText("SKOR", width - 70, 175);
+
+        List<ScoreEntry> rows = leaderboard;
+        gc.setFont(hudFont);
+        for (int i = 0; i < rows.size(); i++) {
+            ScoreEntry entry = rows.get(i);
+            double y = LEADERBOARD_FIRST_ROW_Y + i * LEADERBOARD_ROW_HEIGHT;
+            boolean isMe = entry.username().equalsIgnoreCase(username);
+            gc.setFill(isMe ? Color.web("#50FA7B") : Color.web("#F8F8F2"));
+
+            gc.setTextAlign(TextAlignment.LEFT);
+            gc.fillText(String.valueOf(i + 1), 70, y);
+            gc.fillText(entry.username(), 120, y);
+            gc.setTextAlign(TextAlignment.RIGHT);
+            gc.fillText(String.valueOf(entry.score()), width - 70, y);
+        }
+
+        String status = leaderboardStatus;
+        if (!status.isEmpty()) {
+            gc.setTextAlign(TextAlignment.CENTER);
+            gc.setFill(Color.web("#FF5555"));
+            gc.setFont(subtitleFont);
+            gc.fillText(status, width / 2.0, LEADERBOARD_FIRST_ROW_Y);
+        }
+
+        gc.setEffect(null);
+        backButton.render(gc, hudFont);
+        gc.setTextAlign(TextAlignment.LEFT);
+    }
+
+    public void setMoveLeft(boolean moveLeft) {
+        this.moveLeft = moveLeft;
+    }
+
+    public void setMoveRight(boolean moveRight) {
+        this.moveRight = moveRight;
     }
 
     public void startGame() {
         if (state == GameState.MENU) {
+            if (username.isEmpty()) {
+                promptUsername();
+            }
+            if (username.isEmpty()) {
+                return; // pemain membatalkan input username
+            }
             soundManager.playBGM();
             restartGame();
         }
     }
 
-    public GameState getState() { return state; }
-    public void setMoveLeft(boolean moveLeft) { this.moveLeft = moveLeft; }
-    public void setMoveRight(boolean moveRight) { this.moveRight = moveRight; }
+    public void handleClick(double mx, double my) {
+        switch (state) {
+            case MENU:
+                if (startButton.contains(mx, my)) {
+                    startGame();
+                } else if (menuUsernameButton.contains(mx, my)) {
+                    promptUsername();
+                } else if (menuLeaderboardButton.contains(mx, my)) {
+                    openLeaderboard();
+                }
+                break;
+            case GAME_OVER:
+                if (restartButton.contains(mx, my)) {
+                    restartGame();
+                } else if (overUsernameButton.contains(mx, my)) {
+                    promptUsername();
+                } else if (overLeaderboardButton.contains(mx, my)) {
+                    openLeaderboard();
+                } else if (overMenuButton.contains(mx, my)) {
+                    state = GameState.MENU;
+                }
+                break;
+            case LEADERBOARD:
+                if (backButton.contains(mx, my)) {
+                    closeLeaderboard();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void promptUsername() {
+        TextInputDialog dialog = new TextInputDialog(username);
+        dialog.setTitle("Username");
+        dialog.setHeaderText("Masukkan username pilot (maks. " + ScoreRepository.MAX_USERNAME_LENGTH + " karakter)");
+        dialog.setContentText("Username:");
+
+        Optional<String> result = dialog.showAndWait();
+        result.map(ScoreRepository::sanitizeUsername)
+                .filter(name -> !name.isEmpty())
+                .ifPresent(name -> username = name);
+
+        // Dialog bisa "menelan" event key-release, jadi reset supaya roket tidak jalan sendiri
+        moveLeft = false;
+        moveRight = false;
+    }
+
+    private void onGameOver() {
+        final String player = username;
+        final int finalScore = score;
+        personalBest = -1;
+        saveStatus = "Menyimpan skor...";
+
+        dbExecutor.submit(() -> {
+            try {
+                personalBest = repository.saveScore(player, finalScore);
+                saveStatus = "Skor tersimpan";
+            } catch (Exception e) {
+                saveStatus = "Database tidak tersambung, skor tidak tersimpan";
+                System.err.println("Gagal menyimpan skor: " + e.getMessage());
+            }
+        });
+    }
+
+    private void openLeaderboard() {
+        previousState = state;
+        state = GameState.LEADERBOARD;
+        leaderboard = List.of();
+        leaderboardStatus = "Memuat...";
+
+        dbExecutor.submit(() -> {
+            try {
+                List<ScoreEntry> rows = repository.getTopScores(LEADERBOARD_SIZE);
+                leaderboard = rows;
+                leaderboardStatus = rows.isEmpty() ? "Belum ada skor." : "";
+            } catch (Exception e) {
+                leaderboard = List.of();
+                leaderboardStatus = "Database tidak tersambung.";
+                System.err.println("Gagal memuat leaderboard: " + e.getMessage());
+            }
+        });
+    }
+
+    public void closeLeaderboard() {
+        if (state == GameState.LEADERBOARD) {
+            state = previousState;
+        }
+    }
+
+    public GameState getState() {
+        return state;
+    }
+
+    public void restartGame() {
+        score = 0;
+        personalBest = -1;
+        saveStatus = "";
+        asteroids.clear();
+        explosionManager.clear();
+        rocket.resetPosition(width / 2.0 - 45, height - 155);
+        state = GameState.PLAYING;
+    }
 }

@@ -10,7 +10,6 @@ public class SoundManager {
 
     private MediaPlayer bgmPlayer;
     private AudioClip explosionSound;
-    private AudioClip victorySound;
 
     public SoundManager() {
         loadSounds();
@@ -35,12 +34,6 @@ public class SoundManager {
                 explosionSound = new AudioClip(explosionUrl.toExternalForm());
                 explosionSound.setVolume(0.8);
             }
-
-            URL victoryUrl = getClass().getResource("/sounds/victory.wav");
-            if (victoryUrl != null) {
-                victorySound = new AudioClip(victoryUrl.toExternalForm());
-                victorySound.setVolume(0.8);
-            }
         } catch (Exception e) {
             System.err.println("Info Sound: file efek suara belum ditambahkan ke resources/sounds.");
         }
@@ -61,12 +54,6 @@ public class SoundManager {
     public void playExplosion() {
         if (explosionSound != null) {
             explosionSound.play();
-        }
-    }
-
-    public void playVictory() {
-        if (victorySound != null) {
-            victorySound.play();
         }
     }
 }
